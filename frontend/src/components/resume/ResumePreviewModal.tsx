@@ -2,6 +2,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogClose } from "@
 import type { User } from "@/features/auth/types/auth.types";
 import { mapProfileToResume } from "@/components/resume/mapProfileToResume";
 import { ResumeTemplate } from "@/components/resume/ResumeTemplate";
+import { api } from "@/lib/axios";
+import { useEffect, useState } from "react";
 
 export function ResumePreviewModal({
   open,
@@ -13,81 +15,52 @@ export function ResumePreviewModal({
   user: User;
 }) {
   const resumeData = mapProfileToResume(user);
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  function handlePrint() {
-    const printable = document.getElementById("resume-printable");
-    if (!printable) return;
+  useEffect(() => {
+    if (!open) return;
 
-    const styles = Array.from(document.styleSheets)
-      .map((sheet) => {
-        try {
-          return Array.from(sheet.cssRules)
-            .map((rule) => rule.cssText)
-            .join("\n");
-        } catch {
-          return "";
-        }
+    let active = true;
+    setLoading(true);
+    setError(null);
+    setPdfUrl((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return null;
+    });
+
+    api.post("/resume/generate", { templateId: "classic" }, { responseType: "blob" })
+      .then((response) => {
+        if (!active) return;
+        setPdfUrl(URL.createObjectURL(response.data));
       })
-      .join("\n");
+      .catch(() => {
+        if (active) setError("The server PDF preview is unavailable.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("title", "Resume print canvas");
-    iframe.style.position = "fixed";
-    iframe.style.right = "0";
-    iframe.style.bottom = "0";
-    iframe.style.width = "0";
-    iframe.style.height = "0";
-    iframe.style.border = "0";
-    document.body.appendChild(iframe);
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
-    const frameDocument = iframe.contentDocument;
-    if (!frameDocument) {
-      document.body.removeChild(iframe);
-      return;
-    }
+  useEffect(() => {
+    return () => {
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    };
+  }, [pdfUrl]);
 
-    frameDocument.open();
-    frameDocument.write(`
-      <!doctype html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <style>
-            ${styles}
-            @page { size: A4; margin: 0; }
-            html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
-            #resume-printable {
-              position: static !important;
-              width: 210mm !important;
-              min-height: 297mm !important;
-              padding: 15mm !important;
-              margin: 0 !important;
-              box-shadow: none !important;
-              print-color-adjust: exact;
-              -webkit-print-color-adjust: exact;
-            }
-          </style>
-        </head>
-        <body>${printable.outerHTML}</body>
-      </html>
-    `);
-    frameDocument.close();
-
-    const frameWindow = iframe.contentWindow;
-    if (!frameWindow) {
-      document.body.removeChild(iframe);
-      return;
-    }
-
-    setTimeout(() => {
-      frameWindow.addEventListener("afterprint", () => {
-        if (iframe.isConnected) document.body.removeChild(iframe);
-      }, { once: true });
-      frameWindow.print();
-      setTimeout(() => {
-        if (iframe.isConnected) document.body.removeChild(iframe);
-      }, 1500);
-    }, 100);
+  function downloadPDF() {
+    if (!pdfUrl) return;
+    const link = document.createElement("a");
+    link.href = pdfUrl;
+    link.download = `${user.name || "resume"}-resume.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   }
 
   return (
@@ -101,7 +74,7 @@ export function ResumePreviewModal({
             <span className="resume-template-badge">Template 1</span>
           </div>
           <div className="button-row">
-            <button type="button" className="primary-button" onClick={handlePrint}>Print / Save PDF</button>
+            <button type="button" className="primary-button" onClick={downloadPDF} disabled={!pdfUrl}>Download PDF</button>
             <DialogClose asChild>
               <button type="button" className="secondary-button" aria-label="Close preview">Close</button>
             </DialogClose>
@@ -109,7 +82,17 @@ export function ResumePreviewModal({
         </DialogHeader>
         <div className="resume-preview-modal-scroll">
           <div className="resume-preview-modal-paper">
-            <ResumeTemplate data={resumeData} />
+            {loading ? <p style={{ padding: 24 }}>Generating PDF...</p> : null}
+            {pdfUrl ? (
+              <iframe
+                src={pdfUrl}
+                title="Resume PDF"
+                style={{ width: "794px", maxWidth: "100%", height: "1123px", border: "none", display: "block" }}
+              />
+            ) : null}
+            {!loading && error ? (
+              <ResumeTemplate data={resumeData} />
+            ) : null}
           </div>
         </div>
       </DialogContent>
