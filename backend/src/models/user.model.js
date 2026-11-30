@@ -1,5 +1,6 @@
 import { Schema, model } from "mongoose";
 import bcrypt from "bcryptjs";
+import { COMPANY_CATEGORIES } from "../constants/company.constants.js";
 
 // ─────────────────────────────────────────────
 //  Sub-schemas
@@ -171,6 +172,8 @@ const careerProfileSchema = new Schema(
     desiredEmploymentType:{ type: String, enum: ["Full-time", "Part-time", "Both"] },
     preferredJobRoles:    [{ type: String, trim: true }],
     preferredLocations:   [{ type: String, trim: true }],
+    preferredCompanyCategories: [{ type: String, enum: COMPANY_CATEGORIES }],
+    preferredCompanyDomains: [{ type: String, trim: true, lowercase: true }],
     preferredSalary:      { type: Number },
     currency:             { type: String, default: "INR" },
     preferredShift:       { type: String, enum: ["Day", "Night", "Flexible"] },

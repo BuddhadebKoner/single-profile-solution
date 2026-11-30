@@ -2,10 +2,17 @@ import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/use-auth";
 import { queryClient } from "@/config/query-client";
 import { queryKeys } from "@/lib/query-keys";
+import { useQuery } from "@tanstack/react-query";
+import { companyService } from "@/services/company.service";
 
 export function AppLayout() {
   const { user, clearSession, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+  const adminAccess = useQuery({
+    queryKey: queryKeys.companies.adminAccess(),
+    queryFn: companyService.getAdminAccess,
+    enabled: isAuthenticated,
+  });
 
   function logout() {
     clearSession();
@@ -16,13 +23,24 @@ export function AppLayout() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <NavLink className="brand" to="/">Single Profile</NavLink>
+        <NavLink className="brand" to="/">
+          Single Profile
+        </NavLink>
         <nav>
           {isAuthenticated ? (
             <>
               <NavLink to="/profile">Profile</NavLink>
+              <NavLink to="/job-finder">Job Finder</NavLink>
               <NavLink to="/settings">Settings</NavLink>
-              <button type="button" className="link-button" onClick={logout}>Log out</button>
+              {adminAccess.data?.isAdmin ? (
+                <>
+                  <NavLink to="/admin">Admin</NavLink>
+                  <NavLink to="/admin/job-finder">Job Finder monitor</NavLink>
+                </>
+              ) : null}
+              <button type="button" className="link-button" onClick={logout}>
+                Log out
+              </button>
             </>
           ) : (
             <>

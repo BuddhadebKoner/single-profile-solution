@@ -21,6 +21,7 @@ export async function requireAuth(req, res, next) {
       return res.status(401).json({ errors: ["invalid or expired token"] });
     }
     req.userId = user._id.toString();
+    req.userEmail = user.email;
     next();
   } catch (_err) {
     return res.status(401).json({ errors: ["invalid or expired token"] });

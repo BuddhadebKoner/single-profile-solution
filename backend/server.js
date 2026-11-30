@@ -2,8 +2,10 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import { env } from "./src/config/env.config.js";
+import mongoose from "mongoose";
 import { connectDB } from "./src/utils/database.util.js";
 import routes from "./src/routes/index.routes.js";
+import { closeJobFinderQueue } from "./src/jobs/job-finder/job-finder.queue.js";
 
 const app = express();
 
@@ -29,15 +31,22 @@ if (env.nodeEnv === "development") {
 app.use("/", routes);
 
 app.use((_req, res) => {
-  res.status(404).json({ message: "route not found", errors: ["route not found"] });
+  res
+    .status(404)
+    .json({ message: "route not found", errors: ["route not found"] });
 });
 
 app.use((err, _req, res, _next) => {
   if (err.message === "origin not allowed by CORS") {
-    return res.status(403).json({ message: "origin not allowed", errors: ["origin not allowed"] });
+    return res
+      .status(403)
+      .json({ message: "origin not allowed", errors: ["origin not allowed"] });
   }
   console.error("Unhandled server error");
-  res.status(500).json({ message: "internal server error", errors: ["internal server error"] });
+  res.status(500).json({
+    message: "internal server error",
+    errors: ["internal server error"],
+  });
 });
 
 await connectDB();
@@ -48,7 +57,16 @@ const server = app.listen(env.port, () => {
 
 function shutdown(signal) {
   console.log(signal + " received, shutting down");
-  server.close(() => process.exit(0));
+  server.close(async () => {
+    try {
+      await closeJobFinderQueue();
+      await mongoose.disconnect();
+      process.exitCode = 0;
+    } catch (error) {
+      console.error("API shutdown failed:", error.message);
+      process.exitCode = 1;
+    }
+  });
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));

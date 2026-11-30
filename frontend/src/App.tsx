@@ -10,6 +10,9 @@ import { ResetPasswordPage } from "@/pages/ResetPasswordPage";
 import { ProfilePage } from "@/pages/ProfilePage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { ResumePreviewPage } from "@/pages/ResumePreviewPage";
+import { AdminPage } from "@/pages/AdminPage";
+import { JobFinderPage } from "@/pages/JobFinderPage";
+import { AdminJobFinderPage } from "@/pages/AdminJobFinderPage";
 
 function App() {
   const { isAuthenticated } = useAuth();
@@ -19,7 +22,9 @@ function App() {
       <Route element={<AppLayout />}>
         <Route
           path="/"
-          element={<Navigate to={isAuthenticated ? "/profile" : "/login"} replace />}
+          element={
+            <Navigate to={isAuthenticated ? "/profile" : "/login"} replace />
+          }
         />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
@@ -28,8 +33,11 @@ function App() {
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route element={<ProtectedRoute />}>
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/job-finder" element={<JobFinderPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/resume-preview" element={<ResumePreviewPage />} />
+          <Route path="/admin" element={<AdminPage />} />
+          <Route path="/admin/job-finder" element={<AdminJobFinderPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

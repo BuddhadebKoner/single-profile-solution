@@ -19,12 +19,12 @@ All JSON responses use this general format:
 
 Create an environment named `single-profile-solution` with these variables:
 
-| Variable | Initial value | Purpose |
-|---|---|---|
-| `baseUrl` | `http://localhost:5000` | Server base URL |
-| `accessToken` | empty | JWT returned by login |
-| `testEmail` | `user@example.com` | Email used in test requests |
-| `testPassword` | `Password123` | Password used in test requests |
+| Variable       | Initial value           | Purpose                        |
+| -------------- | ----------------------- | ------------------------------ |
+| `baseUrl`      | `http://localhost:5000` | Server base URL                |
+| `accessToken`  | empty                   | JWT returned by login          |
+| `testEmail`    | `user@example.com`      | Email used in test requests    |
+| `testPassword` | `Password123`           | Password used in test requests |
 
 Set the Bearer token in protected requests:
 
@@ -767,20 +767,119 @@ Errors:
 
 After a successful password change, use the login endpoint again to obtain a new access token.
 
+## Company Registry
+
+`GET /companies/available` requires a verified user's bearer token and returns only enabled company names and domains for the Job Finder selector. Company registry management and Actor endpoints require a verified user's bearer token and an email listed in `ADMIN_EMAILS`.
+
+| Method   | Endpoint                      | Purpose                                                             |
+| -------- | ----------------------------- | ------------------------------------------------------------------- |
+| `GET`    | `/companies/available`        | List enabled company names and domains for authenticated users     |
+| `GET`    | `/companies`                  | List company sources                                                |
+| `POST`   | `/companies`                  | Add a company source                                                |
+| `PATCH`  | `/companies/:id`              | Update a company or its enabled state                               |
+| `DELETE` | `/companies/:id`              | Remove a company source                                             |
+| `POST`   | `/companies/detect-ats`       | Detect an ATS from a domain and create or refresh the source        |
+| `POST`   | `/companies/actor-inputs/run` | Run one ATS search and save matching jobs to the signed-in profile's Job Finder results |
+| `GET`    | `/companies/actor-inputs`     | Read the 25 most recent ATS scraper runs and raw dataset records    |
+
+Company `categories` must use the shared taxonomy: `software`, `fintech`, `ecommerce`, `ai-ml`, `semiconductor`, `saas`, `startup`, `enterprise`, `product`, or `consulting`. Profile preferences are stored at `careerProfile.preferredCompanyCategories`; company selection returns enabled sources matching any selected category.
+
+The detection request accepts `{ "domain": "razorpay.com", "companyName": "Razorpay", "categories": ["fintech"] }`. `companyName` and `categories` are optional; if omitted, a display name is derived from the domain and categories start empty. Detection runs the configured `ats-finder` actor synchronously, then upserts the result into `jobfinder_company_sources`. Requests are limited to 10 per 15 minutes. The actor accepts a `companies` array and currently detects Greenhouse, Lever, Ashby, Workable, Recruitee, and Rippling. Workday, Oracle, iCIMS, ADP, and Teamtailor are not detectable through this actor; Recruitee is detected but not yet part of this application's supported ATS taxonomy.
+
+Set `ADMIN_EMAILS` to a comma-separated list of verified administrator emails. Set `APIFY_API_TOKEN` to enable ATS detection and scraper runs. Run `npm run seed:companies -- razorpay.com` to test one company before running `npm run seed:companies` for all 25 India seed candidates. The seed command reports detections that fail or are unsupported.
+
+The Admin page's **Run ATS scraper test** action calls Apify only after an administrator selects one enabled, supported company and confirms the action. Each run is capped at five records, and the API is limited to three run requests per 15 minutes. Apify usage charges may apply. Raw dataset items are stored in `jobfinder_actor_runs`; records scoring at least 5 are also normalized, matched against the signed-in user's profile, and linked to a completed Job Finder session. The response includes that `sessionId`, the matched/rejected counts, and the minimum match score. The Admin UI links to the resulting user-facing jobs. An active Job Finder session prevents a second run for the same profile. Opening the Admin page does not start an Actor.
+
+For a manual API run, first obtain a bearer token by logging in as an administrator. Replace `COMPANY_ID` with the MongoDB `_id` from `GET /companies`:
+
+```http
+POST {{baseUrl}}/companies/actor-inputs/run
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "companyId": "COMPANY_ID",
+  "profileSnapshot": {
+    "preferredRoles": ["Software Engineer"],
+    "preferredLocations": ["Remote", "Bengaluru"],
+    "remoteOnly": false
+  }
+}
+```
+
+The response contains the actual `input` submitted to Apify, `itemCount`, and `rawItems` exactly as returned by the Actor dataset, alongside the linked Job Finder `sessionId` and match counts.
+
+## Job Finder (Authenticated User)
+
+The user-facing Job Finder is available at `/job-finder`. It uses the signed-in
+user's saved profile; clients must not supply a `profileId`.
+
+| Method | Endpoint                                   | Purpose                                                                       |
+| ------ | ------------------------------------------ | ----------------------------------------------------------------------------- |
+| `POST` | `/api/job-finder/search`                   | Queue a profile-based search or return that profile's existing active session |
+| `GET`  | `/api/job-finder/sessions/current`         | Get the latest active or completed session                                    |
+| `GET`  | `/api/job-finder/sessions/:sessionId`      | Get an owned session's status                                                 |
+| `GET`  | `/api/job-finder/sessions/:sessionId/jobs` | Get an owned session and its matching jobs                                    |
+
+`POST /api/job-finder/search` returns `202 Accepted` immediately:
+
+```json
+{
+  "sessionId": "mongo-search-session-id",
+  "status": "QUEUED",
+  "reused": false
+}
+```
+
+The worker loads the saved user profile, freezes roles, locations, categories,
+and skills, selects enabled companies matching the user's preferred company
+domains or categories, and queues them for the currently supported ATS
+scraper, up to `JOB_SEARCH_MAX_COMPANIES` (default 50) and the ATS actor's
+company limit. Matching company platforms not supported by the current worker
+are reported as session warnings. The current supported company ATS platforms
+are Greenhouse, Lever, Workday, iCIMS, ADP, Workable, and Ashby.
+
+The queue is persisted in MongoDB search-session documents and uses a MongoDB
+lease so only one worker processes a search at a time across server instances.
+It accepts at most 20 waiting, active, delayed, paused, or dependency-waiting
+search jobs by default; `JOB_FINDER_MAX_QUEUE_SIZE` can lower that limit.
+It starts the Apify actor asynchronously, saves run and dataset IDs immediately
+after start, polls for completion, reads dataset pages, normalizes/deduplicates
+jobs, and saves profile matches. The worker's wait timeout is at least 15
+minutes and is extended to exceed the configured Apify actor timeout. An
+ambiguous crash between Apify accepting a start and the run ID being persisted
+is reported and not automatically retried, to avoid duplicate paid runs.
+
+Apify usage charges may apply. The UI requires confirmation before queueing.
+Repeated requests while a session is active return the same session rather than
+queueing a duplicate. Search sessions expire after 30 days; job results expire
+after 15 days. MongoDB TTL cleanup is asynchronous.
+
+## Job Search Storage Models
+
+`src/models/search-session.model.js` defines `jobfinder_search_sessions` with a
+30-day TTL index on `expiresAt` and an active-profile uniqueness index.
+`src/models/job-result.model.js` defines `jobfinder_jobs` with a 15-day TTL
+index and a profile/source/external-ID deduplication index. The database
+connection initializes both model indexes at startup.
+
 ## Status Code Summary
 
-| Status | Meaning |
-|---|---|
-| `200` | Successful request |
-| `201` | Registration or resource creation succeeded |
-| `400` | Invalid input or OTP |
-| `401` | Missing or invalid authentication |
-| `403` | Authenticated but forbidden |
-| `404` | Route or user not found |
-| `409` | Duplicate email or state conflict |
-| `423` | OTP attempt limit reached |
-| `429` | Login or OTP rate limit reached |
-| `500` | Unexpected server error |
+| Status | Meaning                                                    |
+| ------ | ---------------------------------------------------------- |
+| `200`  | Successful request                                         |
+| `201`  | Registration or company creation succeeded                 |
+| `400`  | Invalid input or OTP                                       |
+| `401`  | Missing or invalid authentication                          |
+| `403`  | Authenticated but forbidden                                |
+| `404`  | Route, user, or company not found                          |
+| `409`  | Duplicate email/domain or state conflict                   |
+| `423`  | OTP attempt limit reached                                  |
+| `429`  | Login, OTP, ATS detection, or actor-run rate limit reached |
+| `502`  | Apify or ATS finder returned an invalid response           |
+| `503`  | Apify is not configured or the ATS finder is disabled      |
+| `504`  | Apify actor request timed out                              |
+| `500`  | Unexpected server error                                    |
 
 ## Sensitive Fields
 
@@ -798,21 +897,24 @@ The API does not return:
 
 ## Required Environment Variables
 
-| Variable | Required | Description |
-|---|---|---|
-| `PORT` | No | Server port; default `5000` |
-| `NODE_ENV` | No | `development` or `production` |
-| `MONGODB_URI` | Production | MongoDB connection string |
-| `JWT_SECRET` | Production | JWT signing secret; at least 32 characters |
-| `JWT_EXPIRES_IN` | No | JWT lifetime; default `1h` |
-| `OTP_PEPPER` | Recommended | HMAC key used for OTP hashing |
-| `OTP_EXPIRES_MINUTES` | No | OTP lifetime; default `10` |
-| `OTP_RESEND_SECONDS` | No | OTP resend cooldown; default `60` |
-| `OTP_MAX_ATTEMPTS` | No | Invalid OTP limit; default `5` |
-| `CORS_ORIGINS` | Production | Comma-separated allowed browser origins |
-| `SMTP_HOST` | Production | SMTP server hostname |
-| `SMTP_PORT` | No | SMTP port; default `587` |
-| `SMTP_SECURE` | No | Use SMTP TLS; default `false` |
-| `SMTP_USER` | No | SMTP username |
-| `SMTP_PASS` | No | SMTP password |
-| `EMAIL_FROM` | No | Sender address |
+| Variable                | Required                                    | Description                                                       |
+| ----------------------- | ------------------------------------------- | ----------------------------------------------------------------- |
+| `PORT`                  | No                                          | Server port; default `5000`                                       |
+| `NODE_ENV`              | No                                          | `development` or `production`                                     |
+| `MONGODB_URI`           | Production                                  | MongoDB connection string                                         |
+| `JWT_SECRET`            | Production                                  | JWT signing secret; at least 32 characters                        |
+| `JWT_EXPIRES_IN`        | No                                          | JWT lifetime; default `1h`                                        |
+| `OTP_PEPPER`            | Recommended                                 | HMAC key used for OTP hashing                                     |
+| `OTP_EXPIRES_MINUTES`   | No                                          | OTP lifetime; default `10`                                        |
+| `OTP_RESEND_SECONDS`    | No                                          | OTP resend cooldown; default `60`                                 |
+| `OTP_MAX_ATTEMPTS`      | No                                          | Invalid OTP limit; default `5`                                    |
+| `CORS_ORIGINS`          | Production                                  | Comma-separated allowed browser origins                           |
+| `SMTP_HOST`             | Production                                  | SMTP server hostname                                              |
+| `SMTP_PORT`             | No                                          | SMTP port; default `587`                                          |
+| `SMTP_SECURE`           | No                                          | Use SMTP TLS; default `false`                                     |
+| `SMTP_USER`             | No                                          | SMTP username                                                     |
+| `SMTP_PASS`             | No                                          | SMTP password                                                     |
+| `EMAIL_FROM`            | No                                          | Sender address                                                    |
+| `ADMIN_EMAILS`          | No                                          | Comma-separated verified emails allowed to manage company sources |
+| `APIFY_API_TOKEN`       | Required for ATS detection and scraper runs | Apify API token                                                   |
+| `APIFY_TIMEOUT_SECONDS` | No                                          | Apify actor timeout in seconds; default `120`                     |

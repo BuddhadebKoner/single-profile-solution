@@ -1,3 +1,5 @@
+import { COMPANY_CATEGORIES } from "../constants/company.constants.js";
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function validateCreateUser(req, res, next) {
@@ -96,6 +98,33 @@ export function validateUpdateUser(req, res, next) {
   if (req.body.careerProfile?.preferredLocations !== undefined &&
       !Array.isArray(req.body.careerProfile.preferredLocations)) {
     errors.push("careerProfile.preferredLocations must be an array");
+  }
+  if (req.body.careerProfile?.preferredCompanyCategories !== undefined) {
+    const categories = req.body.careerProfile.preferredCompanyCategories;
+    if (!Array.isArray(categories)) {
+      errors.push("careerProfile.preferredCompanyCategories must be an array");
+    } else if (categories.some((category) => !COMPANY_CATEGORIES.includes(category))) {
+      errors.push("careerProfile.preferredCompanyCategories contains an unsupported category");
+    }
+  }
+  if (req.body.careerProfile?.preferredCompanyDomains !== undefined) {
+    const domains = req.body.careerProfile.preferredCompanyDomains;
+    if (!Array.isArray(domains)) {
+      errors.push("careerProfile.preferredCompanyDomains must be an array");
+    } else if (
+      domains.length > 20 ||
+      domains.some(
+        (domain) =>
+          typeof domain !== "string" ||
+          !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(
+            domain.trim()
+          )
+      )
+    ) {
+      errors.push(
+        "careerProfile.preferredCompanyDomains must contain up to 20 valid hostnames"
+      );
+    }
   }
 
   if (errors.length) {
